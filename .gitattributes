@@ -1,0 +1,10 @@
+# Left out of a release's "Source code" download: nobody needs these to build or use the app.
+/.gitattributes export-ignore
+/.github export-ignore
+/.gitignore export-ignore
+/AGENTS.md export-ignore
+/CLAUDE.md export-ignore
+/PROGRESS.md export-ignore
+/TASKS.md export-ignore
+/examples export-ignore
+/tests export-ignore

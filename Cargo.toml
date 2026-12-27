@@ -3,6 +3,7 @@ name = "clipnest"
 version = "3.0.0-alpha.1"
 edition = "2021"
 description = "ClipNest game clip recorder, Rust rewrite"
+license = "GPL-3.0-or-later"
 publish = false
 
 [dependencies]

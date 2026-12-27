@@ -61,6 +61,15 @@ if (-not $Iscc) {
 if (-not $Iscc) { throw 'Install Inno Setup 6.3+ or supply the path to ISCC.exe with -Iscc.' }
 $Iscc = (Resolve-Path -LiteralPath $Iscc).Path
 
+# The app and OBS need Microsoft's Visual C++ files, which a clean Windows does not have. Take the newest copy in
+# Visual Studio: files older than the compiler OBS was built with (14.51 for 32.2.2) can crash it.
+$crt = @($env:ProgramFiles, ${env:ProgramFiles(x86)}) |
+    ForEach-Object { Get-Item "$_\Microsoft Visual Studio\*\*\VC\Redist\MSVC\*\x64\*.CRT\vcruntime140.dll" -ErrorAction SilentlyContinue } |
+    Sort-Object { [version]$_.VersionInfo.FileVersion } | Select-Object -Last 1
+if (-not $crt -or [version]$crt.VersionInfo.FileVersion -lt [version]'14.51') {
+    throw 'Install the current Visual Studio C++ build tools: OBS needs their Visual C++ files, version 14.51 or newer.'
+}
+
 $cargo = (Get-Command cargo.exe -ErrorAction SilentlyContinue).Source
 if (-not $cargo) { $cargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe' }
 $package = Join-Path $target ('installer\' + [Guid]::NewGuid().ToString('N'))
@@ -91,10 +100,32 @@ Copy-Item -LiteralPath (Join-Path $release 'clipnest.exe') -Destination (Join-Pa
 Copy-Item -LiteralPath (Join-Path $release 'clipnest-host.exe') -Destination $payload
 Copy-Item -LiteralPath (Join-Path $project 'assets\clipnest.ico') -Destination $payload
 Copy-Item -LiteralPath $notices -Destination (Join-Path $payload 'notices') -Recurse
+# Every Rust package compiled into the app, with its licence texts, which those licences ask a download to include.
+$cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+$packages = & $cargo tree --locked --edges normal --prefix none --target $triple --format '{p}|{l}|{r}' --manifest-path (Join-Path $project 'Cargo.toml') |
+    ForEach-Object { $_ -replace ' \(\*\)$' } | Where-Object { $_ -notmatch '^clipnest ' } | Sort-Object -Unique
+if ($LASTEXITCODE -ne 0 -or -not $packages) { throw 'Could not list the Rust packages in the app.' }
+$texts = [ordered]@{}
+foreach ($package in $packages) {
+    $name = $package -replace '^(\S+) v([^\s|]+).*', '$1-$2'
+    Get-ChildItem -Path "$cargoHome\registry\src\*\$name\*", "$cargoHome\registry\src\*\$name\LICENSES\*" -File |
+        Where-Object { $_.Directory.Name -eq 'LICENSES' -or $_.Name -match '^(licen[cs]e|copying|copyright|notice|unlicense)' } |
+        ForEach-Object {
+            $text = (Get-Content -Raw -LiteralPath $_.FullName -Encoding UTF8).Trim()
+            if ($texts.Contains($text)) { $texts[$text] += ", $name" } else { $texts[$text] = $name }
+        }
+}
+$report = @('Rust packages in ClipNest: name | licence | source. Their licence texts follow.', '') + $packages
+foreach ($entry in $texts.GetEnumerator()) { $report += @('', ('-' * 80), $entry.Value, '', $entry.Key) }
+Set-Content -LiteralPath (Join-Path $payload 'notices\THIRD-PARTY-LICENSES.txt') -Value $report -Encoding UTF8
+
 $bundledEngine = Join-Path $payload 'engine'
 Copy-Item -LiteralPath $runtime -Destination $bundledEngine -Recurse
 Set-Content -LiteralPath (Join-Path $bundledEngine 'clipnest-engine-version.txt') -Value $obsVersion -Encoding Ascii
 Set-Content -LiteralPath (Join-Path $bundledEngine 'portable_mode.txt') -Value '' -NoNewline
+foreach ($folder in @($payload, (Join-Path $bundledEngine 'bin\64bit'))) {
+    Copy-Item -Path (Join-Path $crt.DirectoryName '*.dll') -Destination $folder
+}
 if ($FfmpegDirectory) {
     $tools = New-Item -ItemType Directory -Path (Join-Path $payload 'tools')
     Copy-Item -LiteralPath $FfmpegDirectory -Destination (Join-Path $tools.FullName 'ffmpeg') -Recurse
