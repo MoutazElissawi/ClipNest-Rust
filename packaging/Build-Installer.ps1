@@ -106,8 +106,8 @@ $packages = & $cargo tree --locked --edges normal --prefix none --target $triple
     ForEach-Object { $_ -replace ' \(\*\)$' } | Where-Object { $_ -notmatch '^clipnest ' } | Sort-Object -Unique
 if ($LASTEXITCODE -ne 0 -or -not $packages) { throw 'Could not list the Rust packages in the app.' }
 $texts = [ordered]@{}
-foreach ($package in $packages) {
-    $name = $package -replace '^(\S+) v([^\s|]+).*', '$1-$2'
+foreach ($crate in $packages) {
+    $name = $crate -replace '^(\S+) v([^\s|]+).*', '$1-$2'
     Get-ChildItem -Path "$cargoHome\registry\src\*\$name\*", "$cargoHome\registry\src\*\$name\LICENSES\*" -File |
         Where-Object { $_.Directory.Name -eq 'LICENSES' -or $_.Name -match '^(licen[cs]e|copying|copyright|notice|unlicense)' } |
         ForEach-Object {

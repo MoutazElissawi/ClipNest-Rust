@@ -143,3 +143,8 @@ UI toolkit: Slint (user's choice). The Python app stays the shipping version unt
   glass was still missing versus Python; see the open Dial gallery task.
 - 2026-12-27 (Claude): the Rust rewrite has its own GitHub repo, MoutazElissawi/ClipNest-Rust (git remote `rust-origin`, branch `main`),
   at the user's request. CI now runs on `main`. The `rust` branch in MoutazElissawi/ClipNest stops at 38c091e and gets no more pushes.
+- 2026-12-27 (Claude): first public release prepared, v3.0.0-alpha.1. `.gitattributes` (export-ignore) keeps tests, examples and
+  the development notes out of GitHub's source download; the installer was built from that export alone. Added the GPL-3.0-or-later
+  licence and THIRD_PARTY.md. `Build-Installer.ps1` now bundles the Visual C++ files (without them neither the app nor OBS starts
+  on a clean PC; it needs 14.51+ for OBS 32.2.2) and writes notices/THIRD-PARTY-LICENSES.txt. The packaged app passes --ui-check.
+  Not done: running the installer itself, and recording with the installed copy (needs the user to close ClipNest).
