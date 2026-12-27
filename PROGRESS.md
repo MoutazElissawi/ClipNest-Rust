@@ -141,3 +141,5 @@ UI toolkit: Slint (user's choice). The Python app stays the shipping version unt
   menu shows game icons from ClipNest's own copies (DATA/game_icons/<game>.png, shared with Python), so they survive an
   uninstall; a game that moved is searched for in Steam, Epic and Riot. Correction to 2026-12-26: more than the frosted
   glass was still missing versus Python; see the open Dial gallery task.
+- 2026-12-27 (Claude): the Rust rewrite has its own GitHub repo, MoutazElissawi/ClipNest-Rust (git remote `rust-origin`, branch `main`),
+  at the user's request. CI now runs on `main`. The `rust` branch in MoutazElissawi/ClipNest stops at 38c091e and gets no more pushes.

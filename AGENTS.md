@@ -54,8 +54,8 @@ is invisible to the other agent.
 - Never touch the installed ClipNest (`%LOCALAPPDATA%\Programs\ClipNest`), its `clipnest-host.exe`, or the user's
   `%LOCALAPPDATA%\ClipNest` settings and clips. Tests use temp folders or `CLIPNEST_DATA`.
 - Never take over the user's screen (no mouse/keyboard automation). Verify through tests and logs.
-- Push only main, only right after a landing, only with `git -C C:\Users\mouta\Documents\ClipNest-dev\clipnest-rs push origin main:rust`
-  (GitHub MoutazElissawi/ClipNest, branch `rust`; its `master` and `linux` are the Python app, never touch them).
+- Push only main, only right after a landing, only with `git -C C:\Users\mouta\Documents\ClipNest-dev\clipnest-rs push rust-origin main`
+  (GitHub MoutazElissawi/ClipNest-Rust; `origin` is the Python app's repo, never push there).
   Never push other branches, never force. Never commit outside this repo.
 
 ## How to change code

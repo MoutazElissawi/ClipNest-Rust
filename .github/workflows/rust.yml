@@ -1,12 +1,12 @@
-# Builds the Rust rewrite and runs its tests on Windows for every push and pull request to the `rust` branch.
+# Builds the Rust rewrite and runs its tests on Windows for every push and pull request to `main`.
 # Tests that need OBS or the user's PC are #[ignore]d and stay off here.
 name: Rust
 
 on:
   push:
-    branches: [rust]
+    branches: [main]
   pull_request:
-    branches: [rust]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
