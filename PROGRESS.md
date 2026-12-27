@@ -147,4 +147,6 @@ UI toolkit: Slint (user's choice). The Python app stays the shipping version unt
   the development notes out of GitHub's source download; the installer was built from that export alone. Added the GPL-3.0-or-later
   licence and THIRD_PARTY.md. `Build-Installer.ps1` now bundles the Visual C++ files (without them neither the app nor OBS starts
   on a clean PC; it needs 14.51+ for OBS 32.2.2) and writes notices/THIRD-PARTY-LICENSES.txt. The packaged app passes --ui-check.
-  Not done: running the installer itself, and recording with the installed copy (needs the user to close ClipNest).
+  Then run on the user's PC beside 2.4.3 and driven through its real buttons (LOCALAPPDATA pointed at a throwaway folder, so it
+  used its own packaged OBS): replay save with the saving notice, 5 s recordings (5.2 s), Register game folder (the next clip from
+  that app went into its folder), Reconnect capture now (1.7 s) and a clean exit. obs_smoke, live_engine and the FFmpeg tests pass too.
