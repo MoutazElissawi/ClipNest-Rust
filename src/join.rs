@@ -162,7 +162,7 @@ pub fn combine(paths: &[PathBuf], ffmpeg: &Path, ffprobe: &Path, target: &Path, 
                 }
                 let (done, duration) = (elapsed, info.duration);
                 run_ffmpeg(&args, info.duration, cancel, &mut |v| progress((90.0 * (done + duration * v as f64 / 100.0) / total) as u32),
-                           "Combine cancelled. Source clips are unchanged.", "Combine failed.")?;
+                           "Combine cancelled. Source clips are unchanged.", "Combine failed.", Path::new("."))?;
                 inputs.push(partial);
                 elapsed += info.duration;
             }
@@ -188,7 +188,7 @@ pub fn combine(paths: &[PathBuf], ffmpeg: &Path, ffprobe: &Path, target: &Path, 
         args.push(output.display().to_string());
         let reencode = options.reencode;
         run_ffmpeg(&args, total, cancel, &mut |v| progress(if reencode { 90 + (v as f64 * 0.09) as u32 } else { v }),
-                   "Combine cancelled. Source clips are unchanged.", "Combine failed.")?;
+                   "Combine cancelled. Source clips are unchanged.", "Combine failed.", Path::new("."))?;
         if cancelled() {
             return Err("Combine cancelled.".into());
         }

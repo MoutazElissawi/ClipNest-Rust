@@ -6,6 +6,6 @@ Use Windows x64 with the Rust MSVC toolchain, the current Visual Studio C++ buil
 powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\packaging\Build-Installer.ps1 -ObsRuntime C:\staging\obs -NoticesDirectory C:\staging\notices
 ```
 
-Use `-FfmpegDirectory` to bundle the prepared FFmpeg tools and `-Iscc` to specify a compiler path. The script builds with two Cargo jobs at Idle priority and writes the unsigned setup executable and logs under `target\installer`. It adds the Visual C++ files the app and OBS need, and `notices\THIRD-PARTY-LICENSES.txt` with the licence of every Rust package in the app.
+Use `-FfmpegDirectory` to bundle the prepared FFmpeg tools (every release does; without it users must install FFmpeg themselves), `-WhisperDirectory` for the whisper.cpp folder that auto captions need, and `-Iscc` to specify a compiler path. The script builds with two Cargo jobs at Idle priority and writes the unsigned setup executable and logs under `target\installer`. It adds the Visual C++ files the app and OBS need, and `notices\THIRD-PARTY-LICENSES.txt` with the licence of every Rust package in the app.
 
 The preview has a separate application directory and Start menu entry. It keeps its own OBS binaries and shares ClipNest's existing settings and clip annotations. The shared mutex allows one copy of ClipNest to run at a time. Setup does not launch the app or change the shipping version's startup entry. Run setup only after the user approves and has closed ClipNest.

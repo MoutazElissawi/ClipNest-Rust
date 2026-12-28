@@ -24,6 +24,9 @@ LicenseFile={#PayloadDir}\notices\LICENSE.txt
 Compression=lzma2
 CompressionThreads=2
 SolidCompression=yes
+; ffmpeg.exe and ffprobe.exe are 110 MB each and nearly the same: a dictionary that spans one stores the other almost free.
+LZMADictionarySize=131072
+LZMAUseSeparateProcess=yes
 AppMutex=Local\ClipNest.Running
 CloseApplications=no
 RestartApplications=no

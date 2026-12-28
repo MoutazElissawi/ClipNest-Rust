@@ -3,6 +3,7 @@ param (
     [Parameter(Mandatory)] [string] $ObsRuntime,
     [Parameter(Mandatory)] [string] $NoticesDirectory,
     [string] $FfmpegDirectory,
+    [string] $WhisperDirectory,
     [string] $Iscc
 )
 
@@ -44,6 +45,15 @@ if ($FfmpegDirectory) {
     foreach ($file in @('ffmpeg.exe', 'ffprobe.exe', 'REDISTRIBUTION.md')) {
         if (-not (Test-Path -LiteralPath (Join-Path $FfmpegDirectory $file) -PathType Leaf)) {
             throw "The prepared FFmpeg distribution is missing $file."
+        }
+    }
+}
+
+if ($WhisperDirectory) {
+    $WhisperDirectory = (Resolve-Path -LiteralPath $WhisperDirectory).Path
+    foreach ($file in @('whisper-cli.exe', 'LICENSE', 'REDISTRIBUTION.md')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $WhisperDirectory $file) -PathType Leaf)) {
+            throw "The prepared whisper.cpp folder is missing $file."
         }
     }
 }
@@ -126,10 +136,9 @@ Set-Content -LiteralPath (Join-Path $bundledEngine 'portable_mode.txt') -Value '
 foreach ($folder in @($payload, (Join-Path $bundledEngine 'bin\64bit'))) {
     Copy-Item -Path (Join-Path $crt.DirectoryName '*.dll') -Destination $folder
 }
-if ($FfmpegDirectory) {
-    $tools = New-Item -ItemType Directory -Path (Join-Path $payload 'tools')
-    Copy-Item -LiteralPath $FfmpegDirectory -Destination (Join-Path $tools.FullName 'ffmpeg') -Recurse
-}
+$tools = New-Item -ItemType Directory -Path (Join-Path $payload 'tools')
+if ($FfmpegDirectory) { Copy-Item -LiteralPath $FfmpegDirectory -Destination (Join-Path $tools.FullName 'ffmpeg') -Recurse }
+if ($WhisperDirectory) { Copy-Item -LiteralPath $WhisperDirectory -Destination (Join-Path $tools.FullName 'whisper') -Recurse }
 
 $spec = Join-Path $PSScriptRoot 'ClipNest.iss'
 Invoke-IdleBuild $Iscc @('/Qp', ('/DPayloadDir="{0}"' -f $payload), "/DAppVersion=$version", ('/O"{0}"' -f $package), ('"{0}"' -f $spec)) 'iscc'

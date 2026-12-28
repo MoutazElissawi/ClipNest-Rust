@@ -672,6 +672,8 @@ export component AppWindow inherits Window {
     in-out property <int> recent-index;
     in-out property <bool> remix;
     in-out property <bool> upscale;
+    in-out property <bool> captions;
+    callback captions-toggled();
     in property <bool> clip-hdr;
     // The editor's side panel: 0 Audio, 1 Filters, 2 Export.
     in-out property <int> editor-tab;
@@ -702,6 +704,7 @@ export component AppWindow inherits Window {
     callback open-game(int);
     callback open-clip(string);
     callback show-in-folder(string);
+    callback copy-for-discord(string);
     callback toggle-favourite(string);
     callback delete-clip(string);
     callback undo-delete();
@@ -1068,6 +1071,10 @@ export component AppWindow inherits Window {
                                 }
                                 VerticalLayout {
                                     alignment: center;
+                                    ActionButton { text: "Discord"; label: "Copy for Discord"; min-width: 80px; height: 32px; clicked => { root.copy-for-discord(clip.path); } }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
                                     ActionButton { text: "Folder"; min-width: 80px; height: 32px; clicked => { root.show-in-folder(clip.path); } }
                                 }
                                 VerticalLayout {
@@ -1249,6 +1256,7 @@ export component AppWindow inherits Window {
                                     HorizontalLayout { spacing: 8px; Text { text: "Size"; color: Palette.muted; width: 90px; vertical-alignment: center; } ComboBox { accessible-label: "Size"; model: root.resolution-names; current-index <=> root.resolution-index; selected => { root.export-changed(); } } }
                                     HorizontalLayout { spacing: 8px; Text { text: "Frame rate"; color: Palette.muted; width: 90px; vertical-alignment: center; } ComboBox { accessible-label: "Frame rate"; model: root.fps-names; current-index <=> root.fps-index; selected => { root.export-changed(); } } }
                                     CheckBox { text: "Allow upscaling smaller footage"; checked <=> root.upscale; toggled => { root.export-changed(); } }
+                                    CheckBox { text: "Auto captions for your mic and Discord"; checked <=> root.captions; enabled: !root.exporting; toggled => { root.captions-toggled(); } }
                                     if root.clip-hdr: HorizontalLayout { spacing: 8px; Text { text: "HDR"; color: Palette.muted; width: 90px; vertical-alignment: center; } ComboBox { accessible-label: "HDR"; model: ["SDR copy for sharing", "Keep HDR (AV1 or HEVC)"]; current-index <=> root.hdr-index; selected => { root.export-changed(); } } }
                                     Text { text: root.export-estimate; color: Palette.muted; wrap: word-wrap; }
                                     Text { text: "Default folder: " + root.export-folder; color: Palette.faint; font-size: 12px; wrap: word-wrap; }

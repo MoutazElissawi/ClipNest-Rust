@@ -62,7 +62,7 @@ pub fn tools_path(folder: &str) -> Result<(PathBuf, PathBuf), String> {
     Err("Choose a folder containing both ffmpeg.exe and ffprobe.exe in Settings under FFmpeg folder.".into())
 }
 
-fn on_path(name: &str) -> Option<PathBuf> {
+pub(crate) fn on_path(name: &str) -> Option<PathBuf> {
     std::env::var_os("PATH").and_then(|paths| std::env::split_paths(&paths).map(|dir| dir.join(name)).find(|p| p.is_file()))
 }
 
@@ -311,6 +311,10 @@ pub struct Edit {
     pub sdr: bool,
     /// The finished file must stay under this many MB; 0 for no limit. Set bitrate with fitted_bitrate.
     pub limit_mb: i64,
+    /// Fill the space around the picture with a blurred copy of it instead of black.
+    pub blur: bool,
+    /// An .ass subtitle file drawn on the picture. FFmpeg runs in its folder, so its path needs no escaping.
+    pub captions: Option<PathBuf>,
 }
 
 /// Per MB; the rest covers the container and one second of bitrate above average.
@@ -321,10 +325,28 @@ pub fn fitted_bitrate(limit_mb: i64, seconds: f64, audio_tracks: usize, highest:
     highest.min((limit_mb as f64 * LIMIT_KBITS / seconds.max(0.1) - 192.0 * audio_tracks as f64) as i64)
 }
 
+/// The whole clip under Discord's free 20 MB limit, as the editor's Discord preset exports it. One audio track:
+/// the Mix when there is one, else the tracks that do not repeat each other.
+pub fn discord_edit(info: &Info) -> Edit {
+    let is = |title: &str, name: &str| title.trim().to_lowercase() == name;
+    let tracks: Vec<(i64, String, f64)> = info.audio.iter().enumerate().map(|(i, a)| (a["index"].as_i64().unwrap_or(-1),
+        a["tags"]["title"].as_str().map_or_else(|| format!("Audio {}", i + 1), String::from), 1.0)).collect();
+    let doubled = doubled_tracks(tracks.iter().map(|(_, title, _)| title.as_str()));
+    let audio = match tracks.iter().find(|(_, title, _)| is(title, "mix")) {
+        Some(mix) => vec![mix.clone()],
+        None => tracks.into_iter().filter(|(_, title, _)| !doubled.iter().any(|d| is(title, d))).collect(),
+    };
+    let mut edit = Edit::new(0.0, info.duration);
+    (edit.audio, edit.remix, edit.fps, edit.limit_mb) = (audio, true, 30, 20);
+    edit.resolution = Some(if info.video["height"].as_i64() > info.video["width"].as_i64() { (720, 1280) } else { (1280, 720) });
+    edit.bitrate = fitted_bitrate(20, info.duration, edit.audio_tracks(), 8000);
+    edit
+}
+
 impl Edit {
     pub fn new(start: f64, end: f64) -> Edit {
         Edit { start, end, encoder: "CPU H.264".into(), bitrate: 20000, audio: Vec::new(), crop: None, brightness: 0.0, contrast: 1.0,
-               saturation: 1.0, remix: false, resolution: None, fps: 0, upscale: false, mutes: HashMap::new(), sdr: true, limit_mb: 0 }
+               saturation: 1.0, remix: false, resolution: None, fps: 0, upscale: false, mutes: HashMap::new(), sdr: true, limit_mb: 0, blur: false, captions: None }
     }
 
     /// Audio tracks in the exported file.
@@ -369,7 +391,7 @@ pub fn export_args(info: &Info, edit: &Edit, ffmpeg: &Path, destination: &Path) 
         return Err("Choose an available encoder and valid bitrate.".into());
     }
     let blocking: Vec<&str> = [("crop (Filters → Reset filters)", edit.crop.is_some()), ("color changes (Filters → Reset filters)", edit.colors_changed()),
-        ("resolution", edit.resolution.is_some()), ("FPS", edit.fps != 0), ("upscaling", edit.upscale)].into_iter().filter(|(_, on)| *on).map(|(n, _)| n).collect();
+        ("resolution", edit.resolution.is_some()), ("FPS", edit.fps != 0), ("upscaling", edit.upscale), ("captions", edit.captions.is_some())].into_iter().filter(|(_, on)| *on).map(|(n, _)| n).collect();
     if copy && !blocking.is_empty() {
         return Err(format!("Copy keeps the original video untouched, so it cannot apply your {}. Reset that, or choose an encoder to re-encode.", blocking.join(" and ")));
     }
@@ -406,11 +428,21 @@ pub fn export_args(info: &Info, edit: &Edit, ffmpeg: &Path, destination: &Path) 
             }
         }
         let mut scale = (w as f64 / sw).min(h as f64 / sh);
-        if !edit.upscale {
+        if !(edit.upscale || edit.blur) {
             scale = scale.min(1.0);
         }
-        let (fw, fh) = (2.max((sw * scale) as i64 / 2 * 2), 2.max((sh * scale) as i64 / 2 * 2));
-        filters.extend([format!("scale={fw}:{fh}:flags=lanczos"), "setsar=1".into(), format!("pad={w}:{h}:(ow-iw)/2:(oh-ih)/2")]);
+        let (mut fw, mut fh) = (2.max((sw * scale) as i64 / 2 * 2), 2.max((sh * scale) as i64 / 2 * 2));
+        if (w - fw).max(h - fh) <= 4 {
+            (fw, fh) = (w, h); // an even-sized 9:16 crop is a pixel off: stretch it rather than leave thin black lines
+        }
+        if edit.blur {
+            let (bw, bh) = (2.max(w / 12 * 2), 2.max(h / 12 * 2)); // blurring a small copy is fast, and enlarging it blurs it more
+            filters.push(format!("split[back][front];[back]scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},\
+                boxblur=4:2,scale={w}:{h},setsar=1[blurred];[front]scale={fw}:{fh}:flags=lanczos,setsar=1[clip];\
+                [blurred][clip]overlay=(W-w)/2:(H-h)/2{}", if hdr { ":format=yuv420p10" } else { "" }));
+        } else {
+            filters.extend([format!("scale={fw}:{fh}:flags=lanczos"), "setsar=1".into(), format!("pad={w}:{h}:(ow-iw)/2:(oh-ih)/2")]);
+        }
     }
     if ![0, 24, 30, 60].contains(&edit.fps) {
         return Err("Choose source FPS, 24, 30 or 60.".into());
@@ -427,6 +459,9 @@ pub fn export_args(info: &Info, edit: &Edit, ffmpeg: &Path, destination: &Path) 
     // eq is 8-bit only, so a kept HDR export skips it unless the colors were changed.
     if !keep_hdr || edit.colors_changed() {
         filters.push(format!("eq=brightness={}:contrast={}:saturation={}", py_float(edit.brightness), py_float(edit.contrast), py_float(edit.saturation)));
+    }
+    if let Some(name) = edit.captions.as_ref().and_then(|p| p.file_name()) {
+        filters.push(format!("ass={}", name.to_string_lossy()));
     }
     filters.push("pad=ceil(iw/2)*2:ceil(ih/2)*2".into());
     filters.push(if keep_hdr { "format=p010le".into() } else { "format=yuv420p".into() });
@@ -532,9 +567,9 @@ pub fn file_identity(path: &Path) -> Option<(u64, Option<std::time::SystemTime>,
 
 /// Runs an FFmpeg command that writes -progress to stdout, reporting 0-99% of `duration` seconds.
 /// Cancelling stops FFmpeg and fails with `cancelled`; a failure returns FFmpeg's error text, or `failed`.
-pub fn run_ffmpeg(args: &[String], duration: f64, cancel: &AtomicBool, progress: &mut dyn FnMut(u32), cancelled: &str, failed: &str) -> R<()> {
+pub fn run_ffmpeg(args: &[String], duration: f64, cancel: &AtomicBool, progress: &mut dyn FnMut(u32), cancelled: &str, failed: &str, folder: &Path) -> R<()> {
     let (program, rest) = args.split_first().ok_or("No program to run.")?;
-    let mut child = Command::new(program).args(rest).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
+    let mut child = Command::new(program).args(rest).current_dir(folder).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW).spawn().map_err(|e| format!("{failed} {e}"))?;
     let mut stderr = child.stderr.take().unwrap();
     let errors = std::thread::spawn(move || {
@@ -610,7 +645,8 @@ pub fn export_clip(info: &Info, edit: &Edit, ffmpeg: &Path, target: &Path, cance
     std::fs::create_dir(&temp).map_err(|e| e.to_string())?;
     let result = (|| {
         let partial = temp.join(target.file_name().unwrap_or_default());
-        run_ffmpeg(&export_args(info, edit, ffmpeg, &partial)?, edit.end - edit.start, cancel, progress, "Export cancelled. Original unchanged.", "Export failed.")?;
+        run_ffmpeg(&export_args(info, edit, ffmpeg, &partial)?, edit.end - edit.start, cancel, progress, "Export cancelled. Original unchanged.", "Export failed.",
+                   edit.captions.as_ref().and_then(|p| p.parent()).unwrap_or(Path::new(".")))?;
         if partial.metadata().map(|m| m.len() == 0).unwrap_or(true) {
             return Err("Export failed.".to_string());
         }
@@ -713,6 +749,45 @@ mod tests {
         assert!(text.contains("-map 0:1 -filter:a:0 volume=1.0 -metadata:s:a:0 title=Mix -disposition:a:0 default"));
         assert!(text.contains("-map 0:3 -filter:a:1 volume=0.5 -metadata:s:a:1 title=Microphone -disposition:a:1 0"));
         assert!(text.ends_with("-c:a aac -b:a 192k -map_metadata -1 -map_chapters -1 -progress pipe:1 -nostats -movflags +faststart D:\\out.mp4"));
+    }
+
+    #[test]
+    fn vertical_exports_fill_the_whole_frame() {
+        let Ok((ffmpeg, ffprobe)) = tools_path(&chosen_folder(&crate::config::data_dir())) else { return };
+        let dir = std::env::temp_dir().join(format!("clipnest-vertical-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let clip = dir.join("wide.mkv");
+        let run = |args: &[&str], out: &Path| {
+            let done = std::process::Command::new(&ffmpeg).args(["-v", "error", "-y"]).args(args).arg(out).status().unwrap();
+            assert!(done.success());
+        };
+        run(&["-f", "lavfi", "-i", "color=white:size=1920x1080:rate=30:duration=0.2", "-c:v", "libx264"], &clip);
+        let info = probe(&clip, &ffprobe, None).unwrap();
+        for blur in [false, true] {
+            let mut edit = Edit::new(0.0, info.duration);
+            (edit.bitrate, edit.resolution, edit.blur, edit.upscale) = (5000, Some((1080, 1920)), blur, !blur);
+            edit.crop = (!blur).then(|| crate::editor::centred_crop((9, 16), (1920, 1080)));
+            let (tall, raw) = (dir.join(format!("tall-{blur}.mp4")), dir.join(format!("{blur}.raw")));
+            export_clip(&info, &edit, &ffmpeg, &tall, &AtomicBool::new(false), &mut |_| {}, false, None).unwrap();
+            run(&["-i", tall.to_str().unwrap(), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray"], &raw);
+            let pixels = std::fs::read(&raw).unwrap();
+            assert_eq!(pixels.len(), 1080 * 1920);
+            assert!(pixels.iter().min().unwrap() > &150, "a black bar, blur {blur}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_discord_copy_plays_what_the_clip_plays() {
+        let clip = |titles: &[&str], width: i64, height: i64| Info { path: "clip.mkv".into(), duration: 60.0,
+            video: serde_json::json!({"index": 0, "width": width, "height": height}),
+            audio: titles.iter().enumerate().map(|(i, t)| serde_json::json!({"index": i + 1, "tags": {"title": t}})).collect(), ..Info::default() };
+        let titles = |edit: &Edit| edit.audio.iter().map(|(_, t, _)| t.clone()).collect::<Vec<_>>();
+        let edit = discord_edit(&clip(&["Mix", "Game", "Discord"], 1920, 1080));
+        assert_eq!((titles(&edit), edit.resolution, edit.bitrate, edit.limit_mb), (vec!["Mix".to_string()], Some((1280, 720)), 2288, 20));
+        let edit = discord_edit(&clip(&["Desktop", "Microphone", "Spotify"], 1080, 1920));
+        assert_eq!((titles(&edit), edit.resolution, edit.remix), (vec!["Microphone".to_string(), "Spotify".into()], Some((720, 1280)), true));
+        assert!(discord_edit(&clip(&[], 1920, 1080)).audio.is_empty());
     }
 
     #[test]

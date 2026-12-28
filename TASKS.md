@@ -10,6 +10,7 @@ Claim by replacing `[ ]` with `[claude]` or `[codex]` and landing that on main (
 - [x] Theme fonts: loaded from the theme's folder at run time (slint's `unstable-fontique-012` feature).
 - [x] Missing Python features: notification order, screen, icon-only style, no focus / click-through / kept out of recordings; export beep; Register game folder; Reconnect capture now; editor encoder checks; theme fonts.
 - [x] Discord size presets and kept game icons, in step with the Python app.
+- [x] FFmpeg in the installer, Copy for Discord, vertical export (crop or blurred background), auto captions (whisper.cpp), in step with the Python app.
 - [x] First public release (v3.0.0-alpha.1): source download without the development files, licence, installer that starts on a clean PC.
 - [ ] The Dial's gallery, missed in the 2026-12-26 parity list: clip player with Strip and Grid views, favourite games (Python's game_gallery.py).
 - [x] Tag editing and Combine in the Clips page.

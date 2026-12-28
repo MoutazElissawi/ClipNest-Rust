@@ -2,8 +2,10 @@
 #![recursion_limit = "256"] // json! of the 49 default settings
 pub mod audio;
 pub mod autostart;
+pub mod captions;
 pub mod catalog;
 pub mod client;
+pub mod clipboard;
 pub mod config;
 pub mod editor;
 pub mod engine;

@@ -24,7 +24,7 @@ pub fn is_ready(engine: &Path) -> bool {
 }
 
 /// Windows' own tools, by full path so a stray curl.exe or tar.exe on PATH is never run.
-fn system_tool(name: &str) -> String {
+pub(crate) fn system_tool(name: &str) -> String {
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     format!(r"{root}\System32\{name}")
 }
@@ -82,7 +82,7 @@ pub fn setup(data: &Path, engine: &Path, progress: &(dyn Fn(String) + Sync), can
 }
 
 /// Checks the download against its published SHA-256; a mismatch deletes it.
-fn verify(archive: &Path, expected: &str) -> Result<(), String> {
+pub(crate) fn verify(archive: &Path, expected: &str) -> Result<(), String> {
     use sha2::{Digest, Sha256};
     let mut file = std::fs::File::open(archive).map_err(|e| format!("Could not read the download: {e}"))?;
     let mut digest = Sha256::new();
@@ -91,7 +91,7 @@ fn verify(archive: &Path, expected: &str) -> Result<(), String> {
     if actual != expected {
         drop(file);
         let _ = std::fs::remove_file(archive);
-        return Err("The recorder download did not match its published SHA-256. Please run setup again.".into());
+        return Err("The download did not match its published SHA-256. Please try again.".into());
     }
     Ok(())
 }

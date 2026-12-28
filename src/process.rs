@@ -37,6 +37,11 @@ pub fn run(args: &[String], timeout: Duration, cancel: Option<&AtomicBool>) -> R
 }
 
 pub(crate) fn run_bytes(args: &[String], timeout: Duration, cancel: Option<&AtomicBool>) -> Result<Output<Vec<u8>>, RunError> {
+    run_in(args, std::path::Path::new("."), timeout, cancel)
+}
+
+/// Runs a program in `folder`.
+pub(crate) fn run_in(args: &[String], folder: &std::path::Path, timeout: Duration, cancel: Option<&AtomicBool>) -> Result<Output<Vec<u8>>, RunError> {
     let cancelled = || cancel.is_some_and(|c| c.load(Ordering::SeqCst));
     if cancelled() {
         return Err(RunError::Cancelled);
@@ -44,6 +49,7 @@ pub(crate) fn run_bytes(args: &[String], timeout: Duration, cancel: Option<&Atom
     let (program, rest) = args.split_first().ok_or(RunError::Failed("No program to run.".into()))?;
     let mut child = Command::new(program)
         .args(rest)
+        .current_dir(folder)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

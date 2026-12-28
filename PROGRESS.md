@@ -150,3 +150,7 @@ UI toolkit: Slint (user's choice). The Python app stays the shipping version unt
   Then run on the user's PC beside 2.4.3 and driven through its real buttons (LOCALAPPDATA pointed at a throwaway folder, so it
   used its own packaged OBS): replay save with the saving notice, 5 s recordings (5.2 s), Register game folder (the next clip from
   that app went into its folder), Reconnect capture now (1.7 s) and a clean exit. obs_smoke, live_engine and the FFmpeg tests pass too.
+- 2026-12-27 (Claude): FFmpeg and whisper.cpp in the installer (`-FfmpegDirectory`, `-WhisperDirectory`), Copy for Discord
+  (`src/clipboard.rs`), vertical export (crop or blurred background) and auto captions (`src/captions.rs`: whisper-cli with DTW word
+  times, silence filter, ASS drawn by FFmpeg; the 190 MB model is downloaded on first use), in step with Python 2.5.0. Checked on a
+  real clip with known speech (`a_real_clip_is_captioned`, ignored by default: it needs the tool and the model). Version 3.0.0-alpha.2.

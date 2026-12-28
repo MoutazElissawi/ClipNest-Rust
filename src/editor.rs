@@ -23,11 +23,15 @@ pub struct Choice {
     pub fps: i64,
 }
 
+pub const VERTICAL_CROP: &str = "Quick: Vertical crop 1080p60";
+pub const VERTICAL_BLUR: &str = "Quick: Vertical blur 1080p60";
+
 /// The Python editor's built-in presets.
 pub fn quick_presets() -> Vec<(&'static str, Choice)> {
     let cpu = |bitrate, resolution, fps| Choice { encoder: "CPU H.264".into(), bitrate, resolution: Some(resolution), fps };
     vec![("Quick: 1080p60", cpu(16000, (1920, 1080), 60)), ("Quick: Smaller 720p30", cpu(5000, (1280, 720), 30)),
          ("Quick: Vertical fit 1080p60", cpu(12000, (1080, 1920), 60)),
+         (VERTICAL_CROP, cpu(12000, (1080, 1920), 60)), (VERTICAL_BLUR, cpu(12000, (1080, 1920), 60)),
          // The bitrate is the highest used; size_limit lowers it to fit the selection.
          ("Quick: Discord 20 MB", cpu(8000, (1280, 720), 30)), ("Quick: Discord 100 MB", cpu(16000, (1920, 1080), 60))]
 }

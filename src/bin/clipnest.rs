@@ -846,6 +846,8 @@ fn main() -> Result<(), slint::PlatformError> {
             let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", path.as_str())).spawn();
         });
         let a = app.clone();
+        ui.on_copy_for_discord(move |path| copy_for_discord(&a, std::path::PathBuf::from(path.as_str())));
+        let a = app.clone();
         ui.on_mic_gain_changed(move |volume| {
             a.settings.lock().unwrap().insert("mic_volume".into(), volume.into());
             a.mic(false);
@@ -1746,6 +1748,40 @@ static COMBINING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 
 /// Combines the ticked clips in the background, oldest first, next to the first clip. The result arrives as a
 /// notification; the new clip appears in the list when it is saved.
+/// A copy under 20 MB on the clipboard, made in the background; notifications say when it can be pasted.
+fn copy_for_discord(app: &Arc<App>, path: std::path::PathBuf) {
+    static COPYING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let events = app.events.clone();
+    let notify = move |title: &str, detail: String, tone: &str| {
+        let _ = events.send(Event::Notification { title: title.into(), detail, tone: tone.into() });
+    };
+    let Ok((ffmpeg, ffprobe)) = media::tools_path(&media::chosen_folder(&config::data_dir())) else {
+        return notify("Not copied for Discord", "FFmpeg was not found. Set the FFmpeg folder first.".into(), "error");
+    };
+    if COPYING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return notify("Already copying a clip", "Wait for the current copy to finish.".into(), "error");
+    }
+    notify("Copying for Discord", "Making a copy under 20 MB".into(), "");
+    let app = app.clone();
+    std::thread::Builder::new().name("ClipNest Discord copy".into()).spawn(move || {
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let made = clipnest::clipboard::discord_copy(&path, &config::data_dir().join("discord"), &ffmpeg, &ffprobe, &cancel, &mut |_| {})
+            .and_then(|copy| clipnest::clipboard::copy_file(&copy).map(|_| copy));
+        COPYING.store(false, std::sync::atomic::Ordering::SeqCst);
+        match made {
+            Ok(copy) => {
+                app.export_beep();
+                let megabytes = copy.metadata().map_or(0, |m| m.len()) as f64 / 1e6;
+                notify("Copied for Discord", format!("{megabytes:.1} MB. Press Ctrl+V in a chat."), "saved");
+            }
+            Err(error) => {
+                eprintln!("Copy for Discord failed: {error}");
+                notify("Not copied for Discord", error, "error");
+            }
+        }
+    }).expect("Discord copy thread");
+}
+
 fn combine_selected(ui: &AppWindow, app: &Arc<App>) {
     let notify = |title: &str, detail: &str, tone: &str| {
         let _ = app.events.send(Event::Notification { title: title.into(), detail: detail.into(), tone: tone.into() });
@@ -2087,9 +2123,20 @@ fn wire_editor(ui: &AppWindow, app: &Arc<App>) {
         ui.set_resolution_index(position(editor::RESOLUTIONS.iter().position(|(_, r)| *r == choice.resolution)));
         ui.set_fps_index(position(editor::FRAME_RATES.iter().position(|(_, f)| *f == choice.fps)));
         if !name.starts_with("Quick: ") {
-            ui.set_preset_name(name.into());
+            ui.set_preset_name(name.as_str().into());
         }
-        if editor::size_limit(&preset_name(&ui)) > 0 {
+        // Vertical crop starts with the middle of the picture, as the 9:16 crop choice does; other presets put back "Off".
+        static PRESET_CROP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let vertical = editor::CROPS.iter().position(|(name, _)| *name == "9:16").unwrap() as i32;
+        let cropped = name == editor::VERTICAL_CROP;
+        if PRESET_CROP.swap(cropped, std::sync::atomic::Ordering::SeqCst) && ui.get_crop_index() == vertical {
+            ui.set_crop_index(0);
+        }
+        if cropped {
+            ui.set_crop_index(vertical);
+        }
+        show_crop(&ui);
+        if editor::size_limit(&name) > 0 {
             // What Discord plays in the chat: H.264 in MP4, in SDR. Only the first audio track would be heard.
             ui.set_export_format_index(0);
             ui.set_hdr_index(0);
@@ -2097,6 +2144,12 @@ fn wire_editor(ui: &AppWindow, app: &Arc<App>) {
             ui.invoke_remix_changed();
         }
         show_export(&ui, &a);
+    });
+    let weak = ui.as_weak();
+    let a = app.clone();
+    ui.on_captions_toggled(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        captions_toggled(&ui, &a);
     });
     let weak = ui.as_weak();
     ui.on_save_preset(move || {
@@ -2603,9 +2656,10 @@ fn current_edit(ui: &AppWindow, app: &Arc<App>) -> Option<(media::Edit, media::I
         edit.mutes = e.mutes.iter().filter(|(_, m)| !m.is_empty()).map(|(k, m)| (*k, m.clone())).collect();
         edit.remix = ui.get_remix();
         // Copy keeps the original video, so upscaling only applies to an encode, as in the Python editor.
-        edit.upscale = ui.get_upscale() && encoder != media::COPY;
-        edit.sdr = ui.get_hdr_index() == 0;
         let preset = preset_name(ui);
+        edit.upscale = (ui.get_upscale() || preset == editor::VERTICAL_CROP) && encoder != media::COPY;
+        edit.blur = preset == editor::VERTICAL_BLUR;
+        edit.sdr = ui.get_hdr_index() == 0;
         edit.limit_mb = editor::size_limit(&preset);
         if let Some((_, choice)) = editor::quick_presets().into_iter().find(|(name, _)| edit.limit_mb > 0 && *name == preset) {
             edit.bitrate = media::fitted_bitrate(edit.limit_mb, end - start, edit.audio_tracks(), choice.bitrate);
@@ -2710,6 +2764,43 @@ fn preview_export(ui: &AppWindow, app: &Arc<App>) {
 
 /// Runs an export on its own thread: progress in the message line; the result as a notification, or for a
 /// preview, opened in the default player.
+/// The speech model is downloaded the first time captions are wanted. Cancel export stops the download too.
+fn captions_toggled(ui: &AppWindow, app: &Arc<App>) {
+    use clipnest::captions;
+    let data = config::data_dir();
+    if !ui.get_captions() || captions::model_ready(&data) {
+        return;
+    }
+    if captions::whisper_tool().is_none() {
+        ui.set_captions(false);
+        ui.set_message("The caption tool (whisper-cli.exe) is missing. The ClipNest installer includes it.".into());
+        ui.set_message_error(true);
+        return;
+    }
+    if !ask_yes_no("Auto captions", "Captions need a speech model (190 MB, any language). ClipNest downloads it once from Hugging Face, and speech is recognised on this PC. Download it now?") {
+        ui.set_captions(false);
+        return;
+    }
+    EXPORT_CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
+    ui.set_exporting(true);
+    let (events, weak) = (Mutex::new(app.events.clone()), ui.as_weak());
+    std::thread::Builder::new().name("ClipNest speech model".into()).spawn(move || {
+        let say = |text: String| { let _ = events.lock().unwrap().send(Event::Message(text)); };
+        let result = captions::download_model(&data, &EXPORT_CANCEL, &|percent| say(format!("Downloading the speech model: {percent}%")));
+        let ready = result.is_ok();
+        match result {
+            Ok(()) => say("Captions are ready. They are added when you export or preview the export.".into()),
+            Err(error) => { let _ = events.lock().unwrap().send(Event::Error(error)); }
+        }
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_exporting(false);
+                ui.set_captions(ready);
+            }
+        });
+    }).expect("speech model thread");
+}
+
 fn run_export(ui: &AppWindow, app: &Arc<App>, edit: media::Edit, info: media::Info, target: std::path::PathBuf,
               replace: Option<(u64, Option<std::time::SystemTime>, Option<std::time::SystemTime>)>, preview: bool) {
     let Ok((ffmpeg, _)) = media::tools_path(&media::chosen_folder(&config::data_dir())) else {
@@ -2718,6 +2809,9 @@ fn run_export(ui: &AppWindow, app: &Arc<App>, edit: media::Edit, info: media::In
         return;
     };
     let data = config::data_dir();
+    // Audio-only formats and Copy have no picture to draw on.
+    let video = target.extension().is_some_and(|e| e == "mp4" || e == "mkv") && edit.encoder != media::COPY;
+    let captions = clipnest::captions::whisper_tool().filter(|_| ui.get_captions() && video);
     EXPORT_CANCEL.store(false, std::sync::atomic::Ordering::SeqCst);
     ui.set_exporting(true);
     ui.set_message(if preview { "Preparing the preview of the selected range...".to_string() } else { format!("Exporting to {}", target.display()) }.into());
@@ -2728,12 +2822,19 @@ fn run_export(ui: &AppWindow, app: &Arc<App>, edit: media::Edit, info: media::In
     std::thread::Builder::new().name("ClipNest export".into()).spawn(move || {
         let mut last = u32::MAX;
         let progress_events = events.clone();
-        let result = media::export_clip(&info, &edit, &ffmpeg, &target, &EXPORT_CANCEL, &mut |percent| {
+        let mut progress = |percent| {
             if percent != last {
                 last = percent;
                 let _ = progress_events.send(Event::Message(format!("{}: {percent}%", if preview { "Preparing preview" } else { "Exporting" })));
             }
-        }, replace.is_some(), replace);
+        };
+        let result = match captions {
+            Some(tool) => {
+                let _ = events.send(Event::Message("Listening for speech to caption...".into()));
+                clipnest::captions::captioned_export(&info, &edit, &ffmpeg, &tool, &data, &target, &EXPORT_CANCEL, &mut progress, replace.is_some(), replace)
+            }
+            None => media::export_clip(&info, &edit, &ffmpeg, &target, &EXPORT_CANCEL, &mut progress, replace.is_some(), replace),
+        };
         let notify = |title: &str, detail: String, tone: &str| {
             let _ = events.send(Event::Notification { title: title.into(), detail, tone: tone.into() });
         };
@@ -2748,7 +2849,9 @@ fn run_export(ui: &AppWindow, app: &Arc<App>, edit: media::Edit, info: media::In
                     eprintln!("Export saved, but its gallery entry could not be stored: {error}");
                 }
                 app.export_beep();
-                notify("Export complete", out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), "saved");
+                let copied = edit.limit_mb > 0 && clipnest::clipboard::copy_file(&out).is_ok(); // a Discord preset
+                notify("Export complete", if copied { "Copied for Discord. Press Ctrl+V in a chat.".into() }
+                    else { out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default() }, "saved");
                 let _ = events.send(Event::Message(format!("Export saved: {}", out.display())));
             }
             Err(_) if EXPORT_CANCEL.load(std::sync::atomic::Ordering::SeqCst) => {
@@ -2918,6 +3021,18 @@ fn ui_check() -> Result<(), slint::PlatformError> {
     let kept = current_edit(&ui, &app).map(|(edit, _, _)| (edit.sdr, edit.upscale));
     check("HDR clips export an SDR copy by default", sdr == Some(true), format!("{sdr:?}"));
     check("Keep HDR and upscaling reach the export", kept == Some((false, true)), format!("{kept:?}"));
+
+    // The vertical presets: a middle crop shown on the picture, or the whole picture over a blurred copy.
+    ui.set_upscale(false);
+    let choose = |name: &str| {
+        ui.set_preset_index(editor::quick_presets().iter().position(|(n, _)| *n == name).unwrap() as i32 + 1);
+        ui.invoke_apply_preset(ui.get_preset_index());
+        let edit = current_edit(&ui, &app).unwrap().0;
+        (edit.crop.is_some(), edit.upscale, edit.blur, edit.resolution, ui.get_crop_w() > 0.0)
+    };
+    let (crop, blur) = (choose(editor::VERTICAL_CROP), choose(editor::VERTICAL_BLUR));
+    check("the vertical presets crop or blur", crop == (true, true, false, Some((1080, 1920)), true) && blur == (false, false, true, Some((1080, 1920)), false),
+          format!("{crop:?} {blur:?}"));
 
     // A Discord preset fits the trimmed part, follows the trim, and ends when the user picks a bitrate.
     let discord = editor::quick_presets().iter().position(|(name, _)| *name == "Quick: Discord 20 MB").unwrap() as i32 + 1;
