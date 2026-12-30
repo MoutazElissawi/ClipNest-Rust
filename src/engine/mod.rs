@@ -35,6 +35,10 @@ pub const DISPLAY_CHANGED: &str = "Display configuration changed";
 const AUTO_START_RETRY: Duration = Duration::from_secs(5);
 /// After a GPU hang the killed host can hold its files for several seconds.
 const RECOVERY_RETRIES: u32 = 3;
+/// A recorder that dies again this soon stays stopped.
+const LOST_RESTART: Duration = Duration::from_secs(60);
+/// Exit code of a process Windows closes while shutting down.
+const ENDED_BY_WINDOWS: i32 = 0x4001_0004;
 /// About half a minute for devices to appear after sign-in.
 pub const AUTO_START_RETRIES: u32 = 6;
 const POLL: Duration = Duration::from_millis(800);
@@ -156,6 +160,7 @@ pub struct Engine {
     recovery_intent: Option<(bool, bool)>,
     capture_missing_since: Option<Instant>,
     last_health_recovery: Option<Instant>,
+    last_lost_restart: Option<Instant>,
     system_suspended: bool,
     capture_monitor: Option<(String, Value)>,
     // Game layer and Games only state, managed in focus.rs and sources.rs.
@@ -245,7 +250,7 @@ impl Engine {
             expected_stops: HashSet::new(), failed_outputs: HashSet::new(), record_context: None, pending_replays: Map::new(),
             session: "s0".into(), save_count: 0, processed: HashSet::new(), muted: None, meter_levels: Map::new(), last_meter: None,
             meters_shown: false, last_poll: None, continuous: None, replay_started: None, archive_retry: Vec::new(),
-            next_retry: Instant::now(), recovery_intent: None, capture_missing_since: None, last_health_recovery: None,
+            next_retry: Instant::now(), recovery_intent: None, capture_missing_since: None, last_health_recovery: None, last_lost_restart: None,
             system_suspended: false, capture_monitor: None, game_layer_on: None, game_layer_device: None, last_layer_check: None,
             last_layer_window: None, last_layer_reset: None, stitch: None, layer_rects: HashMap::new(), layer_placed: None,
             layer_hooked: false, layer_hwnd: None, game_visible: None, game_audio: false, game_track: false, game_target: None,
@@ -383,11 +388,13 @@ impl Engine {
                         self.notify("Recorder disconnected", "The recorder connection was lost. Check recorder logs.", "error");
                     } else {
                         self.notify("Capture stopped unexpectedly", "Recorder connection lost. Check recorder logs.", "error");
-                        self.failed_outputs.extend(active);
+                        self.failed_outputs.extend(active.iter().copied());
                         self.announced = HashMap::from([("record", false), ("replay", false)]);
                     }
+                    let code = self.rpc.as_ref().and_then(|client| client.exit_code());
                     self.drop_client();
                     self.error(format!("Native recorder connection lost: {e}. Check _Unsorted for completed files and native-engine.log for details."));
+                    self.restart_lost_recorder(&active, code);
                 }
             }
         }
@@ -467,6 +474,16 @@ impl Engine {
             self.message(format!("Still closing the recorder: {error}"));
             thread::sleep(Duration::from_millis(250));
         }
+    }
+
+    /// Brings back a recorder that died while capturing. Without this, replay stayed off until someone noticed.
+    fn restart_lost_recorder(&mut self, active: &[&'static str], code: Option<i32>) {
+        if active.is_empty() || code == Some(ENDED_BY_WINDOWS) || self.last_lost_restart.is_some_and(|t| t.elapsed() < LOST_RESTART) {
+            return;
+        }
+        self.last_lost_restart = Some(Instant::now());
+        self.recovery_intent = Some((active.contains(&"record"), active.contains(&"replay")));
+        let _ = self.me.send(Command::RetryRecovery("The recorder stopped".into(), RECOVERY_RETRIES));
     }
 
     /// Disconnects a failed recorder; one that will not exit stays tracked until shutdown.
@@ -1419,6 +1436,32 @@ mod tests {
         assert_eq!(saved[0].parent(), Some(output.join("Helldivers 2").as_path()));
         assert_eq!(std::fs::read(&saved[0]).unwrap(), b"original replay");
         std::fs::remove_dir_all(&data).unwrap();
+    }
+
+    #[test]
+    fn replay_comes_back_after_the_recorder_dies() {
+        let data = std::env::temp_dir().join(format!("clipnest-lost-{}", std::process::id()));
+        let paths = Paths { data: data.clone(), engine: data.join("engine"), host: Some(data.join("missing.exe")) };
+        let (events, _received) = channel();
+        let (mut engine, _commands) = Engine::new(settings(), paths, events);
+        engine.restart_lost_recorder(&[], Some(1)); // nothing was being captured
+        engine.restart_lost_recorder(&["replay"], Some(ENDED_BY_WINDOWS)); // Windows is shutting down
+        assert!(engine.commands.try_recv().is_err() && engine.recovery_intent.is_none());
+        engine.restart_lost_recorder(&["replay"], Some(1));
+        assert!(matches!(engine.commands.try_recv(), Ok(Command::RetryRecovery(_, RECOVERY_RETRIES))));
+        assert_eq!(engine.recovery_intent, Some((false, true)));
+        engine.restart_lost_recorder(&["replay"], Some(1)); // again within a minute: it stays stopped
+        assert!(engine.commands.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_single_display_forgets_the_all_displays_layout() {
+        let data = std::env::temp_dir().join(format!("clipnest-layout-{}", std::process::id()));
+        let (events, _received) = channel();
+        let (mut engine, _commands) = Engine::new(settings(), Paths { data: data.clone(), engine: data, host: None }, events);
+        engine.layer_rects.insert("\\\\.\\display1".into(), (960, 0, 960, 540));
+        engine.setup_game_layer(&[]).unwrap();
+        assert!(engine.layer_rects.is_empty());
     }
 
     #[test]

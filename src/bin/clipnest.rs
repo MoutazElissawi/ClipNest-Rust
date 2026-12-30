@@ -2755,8 +2755,8 @@ fn start_export(ui: &AppWindow, app: &Arc<App>) {
 /// temporary file and opened in the default player.
 fn preview_export(ui: &AppWindow, app: &Arc<App>) {
     stop_playback(ui);
-    let Some((mut edit, info, _)) = current_edit(ui, app) else { return };
-    (edit.encoder, edit.bitrate) = ("CPU H.264".into(), 8000);
+    let Some((edit, info, _)) = current_edit(ui, app) else { return };
+    let edit = editor::preview_edit(edit);
     let target = std::env::temp_dir().join(format!("clipnest-preview-{}.mkv", std::process::id()));
     let _ = std::fs::remove_file(&target);
     run_export(ui, app, edit, info, target, None, true);

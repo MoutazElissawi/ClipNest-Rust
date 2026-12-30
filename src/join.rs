@@ -11,7 +11,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::catalog::parse_clip_name;
-use crate::media::{export_args, file_identity, probe, run_ffmpeg, Edit, Info};
+use crate::media::{export_args, file_identity, probe, publish_new, run_ffmpeg, Edit, Info};
 
 type R<T> = Result<T, String>;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -50,6 +50,10 @@ pub fn combined_name(paths: &[PathBuf]) -> PathBuf {
     let suffix = first.extension().map(|e| e.to_string_lossy().to_lowercase()).filter(|e| e == "mkv" || e == "mp4")
         .unwrap_or_else(|| "mkv".into());
     let mut name = parts.join("_");
+    if name.chars().count() > 150 {
+        // Many clips would make a name longer than Windows allows, so those are only counted.
+        name = format!("{}_and_{}_more", parts[0], paths.len() - 1);
+    }
     let folder = first.parent().unwrap_or(Path::new("."));
     while folder.join(format!("{name}.{suffix}")).exists() {
         name.push_str("_copy");
@@ -204,8 +208,7 @@ pub fn combine(paths: &[PathBuf], ffmpeg: &Path, ffprobe: &Path, target: &Path, 
         if cancelled() {
             return Err("Combine cancelled.".into());
         }
-        // Hard-link publication is exclusive and on the destination filesystem.
-        std::fs::hard_link(&output, &target).map_err(|e| e.to_string())?;
+        publish_new(&output, &target).map_err(|e| e.to_string())?;
         Ok(target.clone())
     })();
     let _ = std::fs::remove_dir_all(&temp);
@@ -320,6 +323,12 @@ mod tests {
         assert_eq!(out, dir.join("Test_2026-12-20_10-00-00_1_2.mkv"));
         let duration = probe(&out, &ffprobe, None).unwrap().duration;
         assert!((1.8..2.3).contains(&duration), "{duration}");
+    }
+
+    #[test]
+    fn many_clips_are_counted_instead_of_listed() {
+        let paths: Vec<PathBuf> = (0..40).map(|n| PathBuf::from(format!("Z:/none/Helldivers 2_11-11-2026_00-50-41_{n:06}.mkv"))).collect();
+        assert_eq!(combined_name(&paths).file_name().unwrap().to_string_lossy(), "Helldivers 2_11-11-2026_00-50-41_000000_and_39_more.mkv");
     }
 
     #[test]

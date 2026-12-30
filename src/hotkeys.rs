@@ -75,6 +75,9 @@ pub fn extra_modifier_match(combos: &[(&'static str, u32, u32)], vk: u32, held: 
     (mods != held).then_some(command)
 }
 
+/// Hotkey ids of the replay and record shortcuts.
+const IDS: [i32; 2] = [101, 102];
+
 pub type Deliver = Arc<dyn Fn(&'static str) + Send + Sync>;
 pub type PttChanged = Arc<dyn Fn(bool) + Send + Sync>;
 
@@ -105,24 +108,13 @@ impl Hotkeys {
         }
         self.close();
         self.set_ptt(ptt);
-        let (ready_tx, ready) = channel::<(u32, bool)>();
+        let (ready_tx, ready) = channel::<(u32, Vec<i32>)>();
         let deliver = self.deliver.clone();
         let thread = thread::Builder::new().name("ClipNest shortcuts".into()).spawn(move || {
-            let mut registered = Vec::new();
-            let mut taken = false;
-            for (id, (mods, vk)) in [101, 102].into_iter().zip(combinations) {
-                if unsafe { RegisterHotKey(std::ptr::null_mut(), id, mods | MOD_NOREPEAT, vk) } == 0 {
-                    taken = true;
-                    break;
-                }
-                registered.push(id);
-            }
-            if taken {
-                for id in registered.drain(..) {
-                    unsafe { UnregisterHotKey(std::ptr::null_mut(), id) };
-                }
-            }
-            let _ = ready_tx.send((unsafe { GetCurrentThreadId() }, taken));
+            let registered: Vec<i32> = IDS.into_iter().zip(combinations).filter(|(id, (mods, vk))| unsafe {
+                RegisterHotKey(std::ptr::null_mut(), *id, mods | MOD_NOREPEAT, *vk) != 0
+            }).map(|(id, _)| id).collect();
+            let _ = ready_tx.send((unsafe { GetCurrentThreadId() }, registered.clone()));
             let mut msg: MSG = unsafe { std::mem::zeroed() };
             while unsafe { GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) } > 0 {
                 if msg.message == WM_HOTKEY {
@@ -133,16 +125,16 @@ impl Hotkeys {
                 unsafe { UnregisterHotKey(std::ptr::null_mut(), id) };
             }
         }).map_err(|e| e.to_string())?;
-        let (thread_id, taken) = ready.recv().map_err(|_| "The shortcut thread stopped.".to_string())?;
-        // Push to talk keeps working even when another app owns a shortcut.
-        let combos: Vec<(&'static str, u32, u32)> = if taken { Vec::new() } else {
-            vec![("save_replay", combinations[0].0, combinations[0].1), ("toggle_record", combinations[1].0, combinations[1].1)]
-        };
+        let (thread_id, registered) = ready.recv().map_err(|_| "The shortcut thread stopped.".to_string())?;
+        // Push to talk and the free shortcut keep working when another app owns one.
+        let combos: Vec<(&'static str, u32, u32)> = IDS.into_iter().zip(["save_replay", "toggle_record"]).zip(combinations)
+            .filter(|((id, _), _)| registered.contains(id)).map(|((_, command), (mods, vk))| (command, mods, vk)).collect();
         let watch_stop = Arc::new(AtomicBool::new(false));
         let watch = spawn_watch(combos, self.deliver.clone(), self.ptt.clone(), self.ptt_changed.clone(), watch_stop.clone());
         self.running = Some(Running { thread, thread_id, watch_stop, watch });
-        if taken {
-            return Err("A shortcut is already in use. Choose another in Settings and apply it.".into());
+        let taken: Vec<&str> = IDS.into_iter().zip([replay, record]).filter(|(id, _)| !registered.contains(id)).map(|(_, text)| text).collect();
+        if !taken.is_empty() {
+            return Err(format!("Another app already uses {}. Choose another shortcut in Settings and apply it. Your other shortcuts still work.", taken.join(" and ")));
         }
         Ok(())
     }
@@ -227,6 +219,19 @@ mod tests {
         let combos = [("save_replay", 0, 0x22), ("toggle_record", SHIFT, 0x22)];
         assert_eq!(extra_modifier_match(&combos, 0x22, SHIFT), None);
         assert_eq!(extra_modifier_match(&combos, 0x22, SHIFT | CTRL), Some("toggle_record"));
+    }
+
+    #[test]
+    fn a_taken_shortcut_leaves_the_other_working() {
+        // Ctrl+Alt+Shift+Win with F23/F24: combinations no program uses.
+        let all = ALT | CTRL | SHIFT | WIN;
+        assert_ne!(unsafe { RegisterHotKey(std::ptr::null_mut(), 1, all, 0x87) }, 0); // this test is "another app"
+        let mut keys = Hotkeys::new(Arc::new(|_| {}), Arc::new(|_| {}));
+        let error = keys.configure("Ctrl+Alt+Shift+Win+F23", "Ctrl+Alt+Shift+Win+F24", None).unwrap_err();
+        assert!(error.contains("F24") && !error.contains("F23"), "{error}");
+        assert_eq!(unsafe { RegisterHotKey(std::ptr::null_mut(), 2, all, 0x86) }, 0); // F23 is held by ClipNest
+        keys.close();
+        unsafe { UnregisterHotKey(std::ptr::null_mut(), 1) };
     }
 
     #[test]

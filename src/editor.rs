@@ -212,9 +212,21 @@ pub fn timecode(seconds: f64) -> String {
     format!("{}:{:02}.{:02}", whole / 60, whole % 60, ((seconds - whole as f64) * 100.0).floor() as i64)
 }
 
+/// The quick CPU version of an export that Preview export makes. H.264 cannot keep HDR.
+pub fn preview_edit(edit: Edit) -> Edit {
+    Edit { encoder: "CPU H.264".into(), bitrate: 8000, sdr: true, ..edit }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_preview_works_with_keep_hdr() {
+        let mut edit = Edit::new(0.0, 1.0);
+        edit.sdr = false;
+        assert!(preview_edit(edit).sdr);
+    }
 
     #[test]
     fn presets_follow_the_python_rules() {

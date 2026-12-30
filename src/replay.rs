@@ -341,7 +341,7 @@ pub fn concat_segments(segments: &[Segment], ffmpeg: &Path, destination: &Path, 
             let message = tail(&output.stderr, 2000);
             return Err(if message.is_empty() { "Could not join replay segments".into() } else { message });
         }
-        std::fs::hard_link(&partial, destination).map_err(|e| e.to_string())
+        crate::media::publish_new(&partial, destination).map_err(|e| e.to_string())
     })();
     let _ = std::fs::remove_dir_all(&temp);
     result.map(|_| destination.to_path_buf())

@@ -245,10 +245,12 @@ impl Engine {
 
     /// Game capture above display capture for games that hide from it; the display source stays as
     /// configured. The scene item starts hidden, so nothing is hooked until such a game has focus.
-    fn setup_game_layer(&mut self, kinds: &[String]) -> R<()> {
+    pub(super) fn setup_game_layer(&mut self, kinds: &[String]) -> R<()> {
         self.game_layer_on = None;
         self.layer_hooked = false;
         self.layer_hwnd = None;
+        self.layer_rects.clear(); // an earlier All displays layout
+        self.layer_placed = None;
         let layer = self.settings.get("game_layer").and_then(Value::as_bool).unwrap_or(true);
         if !matches!(self.capture_target(), "display" | "displays") || !layer {
             return Ok(());

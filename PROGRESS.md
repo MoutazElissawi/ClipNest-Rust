@@ -154,3 +154,9 @@ UI toolkit: Slint (user's choice). The Python app stays the shipping version unt
   (`src/clipboard.rs`), vertical export (crop or blurred background) and auto captions (`src/captions.rs`: whisper-cli with DTW word
   times, silence filter, ASS drawn by FFmpeg; the 190 MB model is downloaded on first use), in step with Python 2.5.0. Checked on a
   real clip with known speech (`a_real_clip_is_captioned`, ignored by default: it needs the tool and the model). Version 3.0.0-alpha.2.
+- 2026-12-29 (Claude): bug sweep, in step with Python 2.6.1 and Linux 2.5.1. Capture comes back by itself when the recorder dies (once a
+  minute at most; not when Windows is shutting down). A shortcut another app owns no longer turns the other one off. Exports, Combine and
+  Continuous replay work on exFAT and FAT32 drives (`media::publish_new` moves the file where hard links don't exist). Preview export works
+  with "Keep HDR". Combining many clips keeps a name Windows accepts. A game installed while ClipNest runs gets its own folder. Switching from
+  All displays to one display forgets the old layout. The restart and the FAT32 export were checked live on Linux, not yet with this app.
+  Still missing from Python 2.6.0: the second replay length. Version 3.0.0-alpha.3 (alpha.1 and alpha.2 were never published).

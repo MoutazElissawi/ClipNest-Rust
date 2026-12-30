@@ -208,6 +208,8 @@ pub struct Catalog {
     /// Opt-in: an unknown fullscreen program also counts as a game.
     pub guess_fullscreen: bool,
     pub roots: Vec<(String, String)>,
+    /// Programs that belonged to no game when first seen.
+    unknown: std::collections::HashSet<String>,
     last_seen: Option<Instant>,
     last: App,
     history: VecDeque<(Instant, App)>,
@@ -221,7 +223,7 @@ fn desktop() -> App {
 
 impl Catalog {
     pub fn new(custom: HashMap<String, String>) -> Catalog {
-        Catalog { custom, guess_fullscreen: false, roots: Vec::new(), last_seen: None, last: desktop(),
+        Catalog { custom, guess_fullscreen: false, roots: Vec::new(), unknown: Default::default(), last_seen: None, last: desktop(),
                   history: VecDeque::new(), processes: HashMap::new(), window_apps: HashMap::new() }
     }
 
@@ -324,6 +326,16 @@ impl Catalog {
         }
     }
 
+    /// `classify`, but the first time an unknown program appears, looks again for games installed since the last search.
+    fn category(&mut self, exe: &str, name: &str) -> String {
+        let found = self.classify(exe, name);
+        if found != "Desktop" || exe.is_empty() || !self.unknown.insert(exe.to_string()) {
+            return found;
+        }
+        self.discover();
+        self.classify(exe, name)
+    }
+
     /// Name clips for the selected source even when another app has focus.
     pub fn window_app(&mut self, value: &str) -> App {
         let parts: Vec<String> = value.split(':').map(|p| p.replace("#3A", ":").replace("#22", "#")).collect();
@@ -367,7 +379,7 @@ impl Catalog {
         match app {
             _ if own => {}
             Some(app) if (!app.exe.is_empty() || !app.name.is_empty() || !app.title.is_empty()) && !overlay => {
-                let mut category = self.classify(&app.exe, &app.name);
+                let mut category = self.category(&app.exe, &app.name);
                 // Protected processes can deny both path and name. Only accept exact
                 // game titles then, never browser/document titles containing game names.
                 if category == "Desktop" && app.name.is_empty() && app.exe.is_empty() {
@@ -395,12 +407,12 @@ impl Catalog {
     /// Game name for the focused window, or None for the desktop and other apps. Known, registered
     /// and Steam/Epic games count. An unknown program counts only with the fullscreen opt-in, while
     /// it covers its monitor and is not a browser, player or overlay.
-    pub fn game_category(&self, app: Option<&App>, window: Option<&Window>) -> Option<String> {
+    pub fn game_category(&mut self, app: Option<&App>, window: Option<&Window>) -> Option<String> {
         let app = app?;
         if window.is_some_and(|w| w.pid == std::process::id()) {
             return None;
         }
-        let mut category = self.classify(&app.exe, &app.name);
+        let mut category = self.category(&app.exe, &app.name);
         if category == "Desktop" && app.name.is_empty() && app.exe.is_empty() {
             category = known_title(&app.title).into();
         }
@@ -514,6 +526,26 @@ mod tests {
         let current = catalog.last.clone();
         assert_eq!(current.category, "Desktop");
         assert_eq!(catalog.replay_app_at(current, now, 60.0).category, "Valorant");
+    }
+
+    #[test]
+    fn a_game_installed_while_clipnest_runs_gets_its_own_folder() {
+        let data = std::env::temp_dir().join(format!("clipnest-installed-{}", std::process::id()));
+        let manifests = data.join("Epic/EpicGamesLauncher/Data/Manifests");
+        std::fs::create_dir_all(&manifests).unwrap();
+        let before = std::env::var_os("PROGRAMDATA");
+        std::env::set_var("PROGRAMDATA", &data);
+        let mut catalog = Catalog::new(HashMap::new());
+        catalog.discover();
+        std::fs::write(manifests.join("new.item"), r#"{"InstallLocation": "Z:\\ClipNestTest\\NewGame", "DisplayName": "New Game"}"#).unwrap();
+        let app = App { exe: "Z:\\ClipNestTest\\NewGame\\new.exe".into(), name: "new.exe".into(), ..App::default() };
+        let found = catalog.observe(Some(app), Instant::now()).category;
+        match before {
+            Some(value) => std::env::set_var("PROGRAMDATA", value),
+            None => std::env::remove_var("PROGRAMDATA"),
+        }
+        std::fs::remove_dir_all(&data).unwrap();
+        assert_eq!(found, "New Game");
     }
 
     #[test]

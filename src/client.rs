@@ -157,6 +157,11 @@ impl NativeClient {
         matches!(self.child.lock().unwrap().try_wait(), Ok(None))
     }
 
+    /// None while it runs.
+    pub fn exit_code(&self) -> Option<i32> {
+        self.child.lock().unwrap().try_wait().ok().flatten().and_then(|status| status.code())
+    }
+
     pub fn is_closed(&self) -> bool {
         self.closed
     }

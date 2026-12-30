@@ -659,14 +659,34 @@ pub fn export_clip(info: &Info, edit: &Edit, ffmpeg: &Path, target: &Path, cance
             }
             std::fs::rename(&partial, &target)
         } else {
-            std::fs::hard_link(&partial, &target)
+            publish_new(&partial, &target)
         };
-        published.map_err(|e| format!("Cannot publish export safely. Choose a new name on an NTFS/local drive. {e}"))?;
+        published.map_err(|e| format!("Cannot publish export safely. Choose a new name or another folder. {e}"))?;
         progress(100);
         Ok(target.clone())
     })();
     let _ = std::fs::remove_dir_all(&temp);
     result
+}
+
+/// Gives a finished file its final name, never replacing another file. A hard link does both in one step; exFAT and
+/// FAT32 drives have none, so there the file is moved instead.
+pub fn publish_new(partial: &Path, target: &Path) -> std::io::Result<()> {
+    match std::fs::hard_link(partial, target) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => move_new(partial, target),
+        done => done,
+    }
+}
+
+/// std::fs::rename replaces an existing file; MoveFileW refuses.
+fn move_new(partial: &Path, target: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide = |p: &Path| -> Vec<u16> { p.as_os_str().encode_wide().chain([0]).collect() };
+    let (from, to) = (wide(partial), wide(target));
+    if unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileW(from.as_ptr(), to.as_ptr()) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 pub fn estimated_size(edit: &Edit, info: Option<&Info>) -> f64 {
@@ -726,6 +746,22 @@ mod tests {
 
     fn joined(args: &[String]) -> String {
         args.join(" ")
+    }
+
+    /// The way exports reach a USB drive: exFAT and FAT32 have no hard links.
+    #[test]
+    fn a_file_is_moved_into_place_without_replacing_another() {
+        let dir = std::env::temp_dir().join(format!("clipnest-publish-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (partial, target) = (dir.join("partial.mkv"), dir.join("clip.mkv"));
+        std::fs::write(&partial, b"new").unwrap();
+        move_new(&partial, &target).unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        std::fs::write(&partial, b"newer").unwrap();
+        assert_eq!(move_new(&partial, &target).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(publish_new(&partial, &target).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
