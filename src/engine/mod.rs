@@ -180,6 +180,11 @@ pub struct Engine {
     game_visible: Option<bool>,
     /// Games only option: the game's audio replaces system output.
     game_audio: bool,
+    /// Each app track's source name and the app it records.
+    app_windows: Vec<(String, String)>,
+    app_reconnects: u32,
+    /// A second reconnect, once the new output has settled.
+    app_reconnect_at: Option<Instant>,
     /// The game's audio also gets its own track (Games only option, or one track per app).
     game_track: bool,
     game_target: Option<GameTarget>,
@@ -253,7 +258,7 @@ impl Engine {
             next_retry: Instant::now(), recovery_intent: None, capture_missing_since: None, last_health_recovery: None, last_lost_restart: None,
             system_suspended: false, capture_monitor: None, game_layer_on: None, game_layer_device: None, last_layer_check: None,
             last_layer_window: None, last_layer_reset: None, stitch: None, layer_rects: HashMap::new(), layer_placed: None,
-            layer_hooked: false, layer_hwnd: None, game_visible: None, game_audio: false, game_track: false, game_target: None,
+            layer_hooked: false, layer_hwnd: None, game_visible: None, game_audio: false, app_windows: Vec::new(), app_reconnects: 0, app_reconnect_at: None, game_track: false, game_target: None,
             game_key: None, focused: (None, None),
         };
         engine.load_journal();
@@ -658,6 +663,10 @@ impl Engine {
     }
 
     fn poll(&mut self) -> R<()> {
+        if self.app_reconnect_at.is_some_and(|at| Instant::now() >= at) {
+            self.app_reconnect_at = None;
+            self.reconnect_app_tracks()?;
+        }
         // Includes the replay buffer's state: one round trip per poll.
         let rec = self.call_ok("GetRecordStatus", json!({}))?;
         self.recording = rec["outputActive"].as_bool().unwrap_or(false);
@@ -1146,6 +1155,10 @@ impl Engine {
             Command::ApplyAudio(data) => self.apply_audio_devices(Some(&data), &["desktop_device", "mic_device"])?,
             Command::AudioDevicesChanged { inputs, outputs } => {
                 if self.rpc.is_some() && !self.system_suspended {
+                    if outputs {
+                        self.reconnect_app_tracks()?;
+                        self.app_reconnect_at = Some(Instant::now() + Duration::from_secs(10));
+                    }
                     // OBS's WASAPI sources already follow the Windows default endpoint; rebuilding
                     // them only adds audio gaps. Pinned devices need a new client.
                     let keys: Vec<&str> = [("desktop_device", outputs), ("mic_device", inputs)].into_iter()

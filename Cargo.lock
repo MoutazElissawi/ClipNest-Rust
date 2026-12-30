@@ -778,7 +778,7 @@ dependencies = [
 
 [[package]]
 name = "clipnest"
-version = "3.0.0-alpha.3"
+version = "3.0.0-alpha.4"
 dependencies = [
  "chrono",
  "i-slint-backend-testing",

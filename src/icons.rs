@@ -109,7 +109,7 @@ fn subfolders(folder: &Path) -> impl Iterator<Item = PathBuf> {
     std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).filter(|path| path.is_dir())
 }
 
-/// Folders games are installed in: Steam libraries, Epic installs and Riot games.
+/// Folders games are installed in: Steam libraries, Epic installs, Riot games and the Xbox app's games.
 pub fn install_folders() -> Vec<PathBuf> {
     let variable = |name: &str, usual: &str| PathBuf::from(std::env::var_os(name).unwrap_or_else(|| usual.into()));
     let mut folders = Vec::new();
@@ -125,6 +125,7 @@ pub fn install_folders() -> Vec<PathBuf> {
     }
     for drive in 'C'..='H' {
         folders.extend(subfolders(&PathBuf::from(format!(r"{drive}:\Riot Games"))));
+        folders.extend(subfolders(&PathBuf::from(format!(r"{drive}:\XboxGames"))));
     }
     folders
 }

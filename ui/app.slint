@@ -2,6 +2,36 @@
 // may switch the Capture page to the Dial layout, as in the Python app.
 import { ComboBox, LineEdit, CheckBox, ListView, ScrollView, Palette as StdPalette } from "std-widgets.slint";
 
+// Splits a time into characters; set once from Rust, because Slint cannot.
+export global Digits {
+    pure callback glyphs(string) -> [string];
+}
+
+// A running time whose digits stay in place: in some theme fonts a 1 is narrower than a 0.
+component SteadyTime inherits Rectangle {
+    in property <string> text;
+    in property <brush> ink;
+    in property <length> font-size: 1rem;
+    in property <int> font-weight: 600;
+    horizontal-stretch: 0;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    zero := Text { text: "0"; visible: false; font-size: root.font-size; font-weight: root.font-weight; accessible-role: none; }
+    HorizontalLayout {
+        alignment: start;
+        for glyph in Digits.glyphs(root.text): Text {
+            text: glyph;
+            width: glyph == ":" || glyph == "." ? self.preferred-width : zero.preferred-width;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            color: root.ink;
+            font-size: root.font-size;
+            font-weight: root.font-weight;
+            accessible-role: none;
+        }
+    }
+}
+
 export struct ClipRow {
     name: string,
     folder: string,
@@ -863,7 +893,7 @@ export component AppWindow inherits Window {
                         spacing: 14px;
                         DialCard {
                             heading: "Recording";
-                            Text { text: root.recording ? root.timecode : "00:00:00"; color: Palette.bright; font-size: 34px; font-weight: 700; }
+                            SteadyTime { text: root.recording ? root.timecode : "00:00:00"; ink: Palette.bright; font-size: 34px; font-weight: 700; }
                             ActionButton {
                                 text: root.recording ? "Stop recording" : "Start recording";
                                 danger: root.recording;
@@ -1167,7 +1197,7 @@ export component AppWindow inherits Window {
                         }
                         HorizontalLayout {
                             spacing: 8px;
-                            Text { text: root.playhead-text; color: Palette.bright; font-weight: 600; width: 80px; vertical-alignment: center; }
+                            SteadyTime { text: root.playhead-text; ink: Palette.bright; width: 80px; }
                             ActionButton { text: root.playing ? "Pause" : "Play"; primary: true; min-width: 80px; height: 32px; enabled: root.editor-loaded; clicked => { root.toggle-play(); } }
                             ActionButton { text: "Play selection"; min-width: 120px; height: 32px; enabled: root.editor-loaded; clicked => { root.play-selection(); } }
                             ActionButton { text: "-1 frame"; min-width: 76px; height: 32px; enabled: root.editor-loaded; clicked => { root.step-frame(-1); } }

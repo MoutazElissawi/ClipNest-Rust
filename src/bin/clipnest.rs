@@ -774,7 +774,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }).expect("engine thread");
 
-    let ui = match select_backend().and_then(|()| AppWindow::new()) {
+    let ui = match select_backend().and_then(|()| create_window()) {
         Ok(ui) => ui,
         Err(error) => {
             message_box("Startup error", &format!("ClipNest could not open its window: {error}"), MB_ICONERROR);
@@ -1553,7 +1553,7 @@ fn snapshot(args: &[String]) -> Result<(), slint::PlatformError> {
     let folder = std::path::PathBuf::from(args.first().ok_or_else(|| slint::PlatformError::Other("--snapshot needs a folder".into()))?);
     let _ = std::fs::create_dir_all(&folder);
     let platform = offscreen()?;
-    let ui = AppWindow::new()?;
+    let ui = create_window()?;
     let toast = Toast::new()?;
     let (window, toast_window) = { let w = platform.0.borrow(); (w[0].clone(), w[1].clone()) };
     CLASSIC.with(|c| *c.borrow_mut() = PALETTE_FIELDS.iter().map(|&f| (f, palette_color(&ui.global::<Palette>(), f))).collect());
@@ -2468,6 +2468,12 @@ fn stop_playback(ui: &AppWindow) {
     ui.set_playing(false);
 }
 
+fn create_window() -> Result<AppWindow, slint::PlatformError> {
+    let ui = AppWindow::new()?;
+    ui.global::<Digits>().on_glyphs(|text| slint::ModelRc::from(text.chars().map(|c| slint::SharedString::from(c.to_string())).collect::<Vec<_>>().as_slice()));
+    Ok(ui)
+}
+
 /// Grows the window to give the editor room (1480 x 940 at most), never past the screen's work area, and keeps it on screen.
 fn fit_editor(ui: &AppWindow) {
     use windows_sys::Win32::Foundation::RECT;
@@ -2922,7 +2928,7 @@ fn check_recording_settings(ui: &AppWindow) {
 fn ui_check() -> Result<(), slint::PlatformError> {
     use slint::platform::{Key, PointerEventButton, WindowEvent};
     let platform = offscreen()?;
-    let ui = AppWindow::new()?;
+    let ui = create_window()?;
     check_recording_settings(&ui);
     let ffmpeg_folder = std::env::var_os("CLIPNEST_DATA").filter(|path| !path.is_empty())
         .map(|path| media::chosen_folder(std::path::Path::new(&path))).unwrap_or_default();

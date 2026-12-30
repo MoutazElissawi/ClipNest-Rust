@@ -160,3 +160,9 @@ UI toolkit: Slint (user's choice). The Python app stays the shipping version unt
   with "Keep HDR". Combining many clips keeps a name Windows accepts. A game installed while ClipNest runs gets its own folder. Switching from
   All displays to one display forgets the old layout. The restart and the FAT32 export were checked live on Linux, not yet with this app.
   Still missing from Python 2.6.0: the second replay length. Version 3.0.0-alpha.3 (alpha.1 and alpha.2 were never published).
+- 2026-12-30 (Claude): in step with Python 2.6.2. App tracks (Spotify, Discord, ...) reconnect when the sound output changes, at once and again
+  10 s later: Spotify's track had recorded silence since the user swapped AirPods for a headset. OBS reconnects when the window value's class
+  part differs and ignores that part while matching by program. Not yet confirmed with a real switch. Minecraft Java Edition is a game (window
+  title, or Mojang's mark in the command line of javaw.exe); Bedrock, Roblox and League of Legends too. Running times use `SteadyTime`, which
+  gives every digit the same width. Known: the editor's Export tab is cut off on the right at the default size in a theme with a wide font.
+  Version 3.0.0-alpha.4.

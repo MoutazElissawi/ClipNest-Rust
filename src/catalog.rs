@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 
 use chrono::NaiveDateTime;
 use regex_lite::Regex;
-use windows_sys::Win32::Foundation::CloseHandle;
+use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessCommandLineInformation};
+use windows_sys::Win32::Foundation::{CloseHandle, UNICODE_STRING};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
@@ -38,11 +39,15 @@ pub fn parse_clip_name(name: &str) -> Option<(String, NaiveDateTime, String)> {
     Some((m["game"].to_string(), saved, m.name("number").map_or("", |v| v.as_str()).to_string()))
 }
 
-pub const KNOWN_GAMES: [(&str, &str); 8] = [
+pub const KNOWN_GAMES: [(&str, &str); 11] = [
     ("valorant-win64-shipping.exe", "Valorant"), ("valorant.exe", "Valorant"), ("osu!.exe", "osu!"),
     ("helldivers2.exe", "Helldivers 2"), ("rocketleague.exe", "Rocket League"), ("marvel-win64-shipping.exe", "Marvel Rivals"),
     ("chivalry2-win64-shipping.exe", "Chivalry 2"), ("geometrydash.exe", "Geometry Dash"),
+    ("minecraft.windows.exe", "Minecraft"), ("robloxplayerbeta.exe", "Roblox"), ("league of legends.exe", "League of Legends"),
 ];
+const JAVA: [&str; 2] = ["javaw.exe", "java.exe"];
+/// Mojang's launch files, which every launcher follows, put this in the game's command line so graphics drivers know it.
+const MINECRAFT_MARK: &str = "minecraft.exe.heapdump";
 /// Exact window titles for protected games that deny both process name and path.
 const KNOWN_TITLES: [(&str, &str); 4] = [("helldivers 2", "Helldivers 2"), ("valorant", "Valorant"), ("rocket league", "Rocket League"), ("osu!", "osu!")];
 /// Fullscreen windows that are never games: browsers, players, overlays and shell.
@@ -176,6 +181,31 @@ pub fn process_names(pid: u32) -> (String, String) {
     (name, exe)
 }
 
+/// The command line of a process, or "" when Windows denies it.
+fn command_line(pid: u32) -> String {
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return String::new();
+        }
+        // A UNICODE_STRING followed by its text, 64 KB at most; usize keeps the buffer aligned.
+        let mut buffer = vec![0usize; (65536 + 64) / std::mem::size_of::<usize>()];
+        let size = std::mem::size_of_val(&buffer[..]) as u32;
+        let status = NtQueryInformationProcess(handle, ProcessCommandLineInformation, buffer.as_mut_ptr().cast(), size, std::ptr::null_mut());
+        CloseHandle(handle);
+        let text = &*buffer.as_ptr().cast::<UNICODE_STRING>();
+        if status < 0 || text.Buffer.is_null() {
+            return String::new();
+        }
+        String::from_utf16_lossy(std::slice::from_raw_parts(text.Buffer, text.Length as usize / 2))
+    }
+}
+
+/// "Minecraft", "Minecraft* 26.3 - Multiplayer", but not "Minecraft server" or a longer word.
+fn minecraft_title(title: &str) -> bool {
+    title.to_lowercase().strip_prefix("minecraft").is_some_and(|rest| !rest.starts_with(" server") && !rest.starts_with(|c: char| c.is_alphanumeric()))
+}
+
 fn snapshot_name(pid: u32) -> String {
     unsafe {
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -214,6 +244,8 @@ pub struct Catalog {
     last: App,
     history: VecDeque<(Instant, App)>,
     processes: HashMap<(isize, u32), (String, String)>,
+    /// Java windows, and whether their command line is Minecraft's.
+    java: HashMap<(isize, u32), bool>,
     window_apps: HashMap<String, App>,
 }
 
@@ -224,7 +256,7 @@ fn desktop() -> App {
 impl Catalog {
     pub fn new(custom: HashMap<String, String>) -> Catalog {
         Catalog { custom, guess_fullscreen: false, roots: Vec::new(), unknown: Default::default(), last_seen: None, last: desktop(),
-                  history: VecDeque::new(), processes: HashMap::new(), window_apps: HashMap::new() }
+                  history: VecDeque::new(), processes: HashMap::new(), java: HashMap::new(), window_apps: HashMap::new() }
     }
 
     /// Steam libraries and Epic installs, so their games name clips without registering.
@@ -336,6 +368,21 @@ impl Catalog {
         self.classify(exe, name)
     }
 
+    /// Java Edition: modpacks rename the window, so the command line counts as well as the title.
+    fn is_minecraft(&mut self, app: &App) -> bool {
+        if !JAVA.contains(&app.name.to_lowercase().as_str()) {
+            return false;
+        }
+        if minecraft_title(&app.title) {
+            return true;
+        }
+        let Some(pid) = app.pid else { return false };
+        if self.java.len() > 64 {
+            self.java.clear();
+        }
+        *self.java.entry((app.hwnd, pid)).or_insert_with(|| command_line(pid).to_lowercase().contains(MINECRAFT_MARK))
+    }
+
     /// Name clips for the selected source even when another app has focus.
     pub fn window_app(&mut self, value: &str) -> App {
         let parts: Vec<String> = value.split(':').map(|p| p.replace("#3A", ":").replace("#22", "#")).collect();
@@ -354,8 +401,11 @@ impl Catalog {
                 .filter(|(k, _)| normalized_path(k).rsplit('/').next() == Some(&name.to_lowercase())).map(|(_, v)| v).collect();
             aliases.sort();
             aliases.dedup();
-            category = if aliases.len() == 1 {
-                aliases[0].clone()
+            let alias = (aliases.len() == 1).then(|| aliases[0].clone());
+            category = if let Some(alias) = alias {
+                alias
+            } else if self.is_minecraft(&App { title: title.clone(), ..app.clone() }) {
+                "Minecraft".into()
             } else {
                 Some(Path::new(name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())
                     .filter(|s| !s.is_empty()).or_else(|| Some(title.clone()).filter(|t| !t.is_empty())).unwrap_or_else(|| "Window".into())
@@ -384,6 +434,9 @@ impl Catalog {
                 // game titles then, never browser/document titles containing game names.
                 if category == "Desktop" && app.name.is_empty() && app.exe.is_empty() {
                     category = known_title(&app.title).into();
+                }
+                if category == "Desktop" && self.is_minecraft(&app) {
+                    category = "Minecraft".into();
                 }
                 self.last = App { category, ..app };
                 self.last_seen = Some(now);
@@ -415,6 +468,9 @@ impl Catalog {
         let mut category = self.category(&app.exe, &app.name);
         if category == "Desktop" && app.name.is_empty() && app.exe.is_empty() {
             category = known_title(&app.title).into();
+        }
+        if category == "Desktop" && self.is_minecraft(app) {
+            category = "Minecraft".into();
         }
         if category != "Desktop" {
             return Some(category);
@@ -488,6 +544,36 @@ mod tests {
         assert_eq!(parse_clip_name("Valorant_2025-01-02_03-04-05.mkv").unwrap().1.to_string(), "2025-01-02 03:04:05");
         assert_eq!(parse_clip_name("Valorant_31-02-2026_03-04-05.mkv"), None);
         assert_eq!(parse_clip_name("holiday.mp4"), None);
+    }
+
+    fn java(title: &str, pid: u32) -> App {
+        App { pid: Some(pid), name: "javaw.exe".into(), exe: "C:/prism/java/bin/javaw.exe".into(), title: title.into(), hwnd: 5, ..App::default() }
+    }
+
+    #[test]
+    fn minecraft_is_a_game_even_though_it_runs_in_java() {
+        let mut catalog = Catalog::new(HashMap::new());
+        let windowed = Window { pid: 7, fullscreen: false, ..Window::default() };
+        let game = java("Minecraft* 26.3 - Multiplayer (3rd-party Server)", 7);
+        assert_eq!(catalog.observe(Some(game.clone()), Instant::now()).category, "Minecraft");
+        assert_eq!(catalog.game_category(Some(&game), Some(&windowed)).as_deref(), Some("Minecraft"));
+        catalog.java.insert((5, 8), true); // a modpack's own title, with Mojang's mark in the command line
+        assert_eq!(catalog.game_category(Some(&java("SkyFactory 4", 8)), Some(&windowed)).as_deref(), Some("Minecraft"));
+        catalog.java.insert((5, 9), false);
+        for title in ["Minecraft server", "Minecrafter", "IntelliJ IDEA"] {
+            assert_eq!(catalog.game_category(Some(&java(title, 9)), Some(&windowed)), None, "{title}");
+        }
+        let page = App { name: "chrome.exe".into(), ..java("Minecraft Wiki", 7) };
+        assert_eq!(catalog.game_category(Some(&page), Some(&windowed)), None);
+        catalog.custom.insert("c:/prism/java/bin/javaw.exe".into(), "Modded".into());
+        assert_eq!(catalog.game_category(Some(&game), Some(&windowed)).as_deref(), Some("Modded"));
+    }
+
+    #[test]
+    fn a_process_command_line_can_be_read() {
+        let own = command_line(std::process::id());
+        assert!(own.contains(std::env::current_exe().unwrap().file_stem().unwrap().to_str().unwrap()), "{own}");
+        assert_eq!(command_line(0), "");
     }
 
     #[test]

@@ -87,6 +87,7 @@ impl Engine {
             self.call_ok("SetInputSettings", json!({"inputName": SCREEN, "inputSettings": {property: selected, "force_sdr": true, "method": method}}))?;
         }
         let (routes, apps) = self.audio_routes();
+        self.app_windows.clear();
         for name in [DESKTOP, MIC] {
             self.call_ok("SetInputAudioTracks", json!({"inputName": name, "inputAudioTracks": track_flags(&routes[name])}))?;
         }
@@ -196,6 +197,19 @@ impl Engine {
                                            "inputSettings": {"window": window, "priority": 2}, "sceneItemEnabled": true, "meter": meter}))?;
         self.call_ok("SetInputAudioTracks", json!({"inputName": name, "inputAudioTracks": track_flags(tracks)}))?;
         self.call_ok("SetInputMute", json!({"inputName": name, "inputMuted": false}))?;
+        if !window.is_empty() {
+            self.app_windows.push((name.into(), window.into()));
+        }
+        Ok(())
+    }
+
+    /// Some apps, such as Spotify, leave their track silent once the sound output changes, until it reconnects.
+    pub(super) fn reconnect_app_tracks(&mut self) -> R<()> {
+        self.app_reconnects += 1;
+        for (name, window) in self.app_windows.clone() {
+            let window = reconnecting(&window, self.app_reconnects);
+            self.call_ok("SetInputSettings", json!({"inputName": name, "inputSettings": {"window": window, "priority": 2}}))?;
+        }
         Ok(())
     }
 
@@ -338,5 +352,28 @@ impl Engine {
         result.insert("windows".into(), json!(windows));
         self.emit(super::Event::Devices(Value::Object(result)));
         Ok(())
+    }
+}
+
+/// The same app's window value with another class. OBS reconnects when a setting differs, and ignores the class
+/// while it matches by program, so the track keeps its app.
+fn reconnecting(window: &str, count: u32) -> String {
+    let parts: Vec<&str> = window.split(':').collect();
+    match parts[..] {
+        [title, _, exe] => format!("{title}:{count}:{exe}"),
+        _ => window.into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reconnected_app_track_keeps_its_app_but_differs_each_time() {
+        // Spotify's track recorded silence from the moment the user swapped AirPods for a headset.
+        assert_eq!(reconnecting("Spotify::Spotify.exe", 1), "Spotify:1:Spotify.exe");
+        assert_ne!(reconnecting("Spotify:1:Spotify.exe", 2), "Spotify:1:Spotify.exe");
+        assert_eq!(reconnecting("Google Chrome:Chrome_WidgetWin_1:chrome.exe", 3), "Google Chrome:3:chrome.exe");
     }
 }
